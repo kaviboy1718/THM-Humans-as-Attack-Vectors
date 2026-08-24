@@ -3376,3 +3376,113 @@ Inspected `network.protocol` field statistics in Elastic Discover across 4,279 d
 ### Module Completion
 Completed the TryHackMe **Network Discovery Detection** room after successfully identifying all network scanning vectors and telemetry signatures.
 ![Module Completion]<img width="511" height="277" alt="3" src="https://github.com/user-attachments/assets/1c2888a2-0da0-487e-8cbe-ea05c850eab2" />
+
+
+
+
+# Network Traffic Analysis & Data Exfiltration Investigation
+
+## Executive Summary
+This repository contains a comprehensive SOC analysis investigation focusing on identifying, analyzing, and documenting covert data exfiltration techniques across common network protocols (**DNS**, **FTP**, **HTTP**, and **ICMP**). Using **Wireshark**, raw packet captures (`.pcap`) were analyzed to isolate malicious anomalies, reconstruct TCP/UDP streams, recover stolen credentials, and extract exfiltrated data flags.
+
+---
+
+## 🛠️ Tools & Technologies
+* **Analysis Tool:** Wireshark
+* **Protocols Investigated:** DNS, FTP, HTTP, ICMP
+* **Platform:** TryHackMe (Network Forensics & Threat Hunting Lab)
+
+---
+
+## 🔍 Investigation Breakdown
+
+### 1. DNS Exfiltration Analysis (`dns_exfil.pcap`)
+* **Objective:** Identify unauthorized DNS tunneling and data exfiltration concealed within standard DNS queries.
+* **Filter Sequence & Steps:**
+  * Applied `dns` filter to examine outbound query volume and target resolvers.
+  * Filtered non-responsive queries via `dns.flags.response == 0` to isolate client-initiated requests.
+  * Isolated anomalous, high-entropy subdomain requests using `dns && frame.len > 70`.
+* **Findings:** Outbound DNS queries sent to public DNS (`8.8.8.8`) contained base-encoded payload strings prepended to `tunnelcorp.net` (e.g., `7qq6jqz7qj0jdp67lesa.tunnelcorp.net`, `m402zsui31iq5he05s9i.tunnelcorp.net`).
+
+![DNS Traffic Initial Filter]<img width="891" height="613" alt="1 1" src="https://github.com/user-attachments/assets/b15e9e91-8458-40a3-81cf-9f729482dbfa" />
+![DNS Query Inspection]<img width="887" height="602" alt="1 2" src="https://github.com/user-attachments/assets/f89087f7-5e62-4cda-abe2-4df0d44960f2" />
+![DNS Packet Details]<img width="888" height="614" alt="1 3" src="https://github.com/user-attachments/assets/6f977437-0bd4-490c-8a1d-cbbcb08db44b" />
+![DNS Response Flags Filter]<img width="891" height="631" alt="1 4" src="https://github.com/user-attachments/assets/8b0a037a-8553-4cb8-b5f2-3f141f9ca622" />
+![DNS Length Filter]<img width="887" height="619" alt="1 5" src="https://github.com/user-attachments/assets/42f2dd40-d61a-4618-801f-c936ecee51f9" />
+![DNS Payload Query Analysis]<img width="888" height="585" alt="1 6" src="https://github.com/user-attachments/assets/bcf9760b-713a-425b-b90a-fe43d859a300" />
+
+---
+
+### 2. FTP Plaintext & Exfiltration Investigation (`ftp_lab.pcap`)
+* **Objective:** Detect unencrypted FTP authentication sessions and file transfer commands used for data exfiltration.
+* **Filter Sequence & Steps:**
+  * Filtered control and data channels using `ftp || ftp-data`.
+  * Isolated authentication commands with `ftp.request.command == "USER" || ftp.request.command == "PASS"`.
+  * Tracked uploaded files via `ftp contains "STOR"` and searched specific data streams (`ftp contains "csv"`, `ftp contains "guest"`).
+  * Analyzed anomalous packet lengths using `ftp && frame.len > 90`.
+* **Findings:** Captured cleartext credentials (`user:user123` and `guest:guest`). Reconstructed file uploads for `report_454.txt`, `customer_data.xlsx`, and `internal_passwords.csv`. Recovered an embedded flag inside Frame 2853.
+* **Captured Flag:** `THM{ftp_exfil_hidden_flag}`
+
+![FTP Traffic Filter]<img width="889" height="585" alt="2 1" src="https://github.com/user-attachments/assets/94ae4530-8cf4-40e6-b1be-7911c661ab38" />
+![FTP Credentials Filter]<img width="888" height="591" alt="2 2" src="https://github.com/user-attachments/assets/b3d2937e-be91-405c-8fdc-92097e1214f1" />
+![FTP STOR Command Filter]<img width="888" height="585" alt="2 3" src="https://github.com/user-attachments/assets/0e8cfadd-1b0e-49db-9736-18f319f1f536" />
+![Follow TCP Stream 0]<img width="887" height="582" alt="2 4" src="https://github.com/user-attachments/assets/b82c7549-57ea-493e-84ed-08d2150d7a79" />
+![FTP CSV Filter]<img width="889" height="583" alt="2 5" src="https://github.com/user-attachments/assets/752df174-55a9-4886-86bd-fd6aad277094" />
+![FTP Guest User Filter]<img width="888" height="586" alt="2 6" src="https://github.com/user-attachments/assets/649a5bd7-27d1-4808-9df8-d220d728735e" />
+![Follow TCP Stream 2809]<img width="887" height="599" alt="2 7" src="https://github.com/user-attachments/assets/7104fa3b-8ed4-40db-b064-2ee172696da6" />
+![FTP Frame Length Filter]<img width="889" height="590" alt="2 8" src="https://github.com/user-attachments/assets/41a5199f-0c18-4f7b-a5e0-362034d53983" />
+![FTP Hidden Flag Frame 2853]<img width="888" height="586" alt="2 9" src="https://github.com/user-attachments/assets/3d8968bb-2849-4b00-af4e-dacdcab4345f" />
+
+---
+
+### 3. HTTP POST Payload Exfiltration (`http_lab.pcap`)
+* **Objective:** Analyze HTTP POST traffic targeting external cloud sync services.
+* **Filter Sequence & Steps:**
+  * Filtered large outbound POST payloads using `http.request.method == "POST" and frame.len > 750`.
+  * Reconstructed the TCP stream (`tcp.stream eq 3586`) to inspect the body of the HTTP request.
+* **Findings:** An outbound POST request to `api.cloudsync-services.com/v1/sync/upload` exfiltrated plain-text corporate secrets, including Finance Department credentials (`finance_admin`), database connection strings (`db01.internal.corp:5432`), SSH key fingerprints, and IR incident notes.
+* **Captured Flag:** `THM{http_raw_3xf1ltr4t10n_succ3ss}`
+
+![HTTP POST Length Filter]<img width="888" height="588" alt="3 1" src="https://github.com/user-attachments/assets/adeaeb11-f7df-4047-82fb-794f7e1ae63b" />
+![HTTP TCP Stream Reconstuction]<img width="889" height="588" alt="3 2" src="https://github.com/user-attachments/assets/a57bea67-4e56-4006-ab5d-dbd50fa02c8b" />
+
+---
+
+### 4. ICMP Payload Tunneling (`icmp_lab.pcap`)
+* **Objective:** Detect covert data transfer hidden within ICMP Echo Request payloads.
+* **Filter Sequence & Steps:**
+  * Filtered general ICMP traffic using `icmp`.
+  * Isolated outbound echo requests using `icmp.type == 8`.
+  * Identified oversized ping packets using `icmp.type == 8 and frame.len > 100`.
+  * Inspected packet bytes on Frame 8392 to extract payload content.
+* **Findings:** ICMP Echo Requests directed to `10.0.0.254` carried non-standard data bytes containing sensitive internal server notes, file hashes (`secret.txt`, `backup.tar.gz`), and secret flags.
+* **Captured Flag:** `THM{1cmp_3ch0_3xf1ltr4t10n_succ3ss}`
+
+![ICMP General Filter]<img width="893" height="587" alt="4 1" src="https://github.com/user-attachments/assets/66ae9eec-7f13-4194-81c4-a16ba2f29d8a" />
+![ICMP Echo Requests Filter]<img width="890" height="583" alt="4 2" src="https://github.com/user-attachments/assets/530341d5-8528-4ba8-8e0d-f2c627065c59" />
+![ICMP Length Filter]<img width="891" height="594" alt="4 3" src="https://github.com/user-attachments/assets/ca42b71e-bdf4-4109-b8c8-d620f9ebadb5" />
+![ICMP Packet Bytes Inspection]<img width="884" height="591" alt="4 4" src="https://github.com/user-attachments/assets/425fa58c-5f4f-4544-b1a9-81313cb1bc42" />
+
+---
+
+## 🚩 Extracted Artifacts & Flags Summary
+
+| Protocol | Exfiltrated Data / Credentials | Target / Endpoint | Recovered Flag |
+| :--- | :--- | :--- | :--- |
+| **DNS** | Base-encoded subdomain queries | `tunnelcorp.net` | N/A |
+| **FTP** | `user:user123`, `guest:guest`, `internal_passwords.csv` | `185.203.119.12` | `THM{ftp_exfil_hidden_flag}` |
+| **HTTP** | Finance Admin creds, DB passwords, SSH Fingerprints | `api.cloudsync-services.com` | `THM{http_raw_3xf1ltr4t10n_succ3ss}` |
+| **ICMP** | File hashes, system notes embedded in Echo Requests | `10.0.0.254` | `THM{1cmp_3ch0_3xf1ltr4t10n_succ3ss}` |
+
+---
+
+## 🛡️ Recommended SOC Mitigations
+1. **DNS Monitoring:** Deploy DNS Sinkholing and inspect query entropy/length to detect DNS tunneling tools.
+2. **Protocol Enforcement:** Enforce SFTP/FTPS over legacy plain-text FTP and restrict direct outbound FTP access.
+3. **DLP & HTTP Inspection:** Implement outbound Data Loss Prevention (DLP) solution to inspect HTTP POST request bodies for plain-text secrets and internal API paths.
+4. **ICMP Rate Limiting & Inspection:** Block or inspect ICMP Echo Requests containing payload sizes greater than standard echo headers.
+
+---
+
+## 🎉 Room Completion
+![TryHackMe Room Completed]<img width="1365" height="643" alt="5" src="https://github.com/user-attachments/assets/d5aeef89-1973-4e8d-801f-c8c6e7213eb2" />
