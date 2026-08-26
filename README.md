@@ -3486,3 +3486,97 @@ This repository contains a comprehensive SOC analysis investigation focusing on 
 
 ## 🎉 Room Completion
 ![TryHackMe Room Completed]<img width="1365" height="643" alt="5" src="https://github.com/user-attachments/assets/d5aeef89-1973-4e8d-801f-c8c6e7213eb2" />
+
+
+
+
+# Man-in-the-Middle (MitM) & Credential Harvesting Investigation
+
+## Executive Summary
+This repository documents a SOC analyst investigation of a Man-in-the-Middle (MitM) attack captured in `network_traffic.pcap`. Using **Wireshark**, the analysis traces the attacker's path from **ARP Cache Poisoning** to **DNS Spoofing**, culminating in the successful interception of cleartext corporate credentials submitted to a fake login portal (`corp-login.acme-corp.local`).
+
+---
+
+## 🛠️ Tools & Protocols Analyzed
+* **Analysis Tool:** Wireshark
+* **Protocols Investigated:** ARP, DNS, HTTP
+* **Network Infrastructure:**
+  * **Legitimate Gateway:** `192.168.10.1` (`02:aa:bb:cc:00:01`)
+  * **Attacker System:** `192.168.10.55` (`02:fe:fe:fe:55:55`)
+  * **Victim System:** `192.168.10.10` (`02:aa:bb:14:b6:8b`)
+
+---
+
+## 🔍 Investigation Breakdown
+
+### 1. ARP Spoofing & Cache Poisoning (`network_traffic.pcap`)
+* **Objective:** Identify unauthorized address resolution responses attempting to hijack local subnet traffic.
+* **Filter Sequence & Steps:**
+  * Analyzed general ARP traffic using `arp`.
+  * Filtered frame sources using `arp.src.hw_mac == 02:aa:bb:cc:00:01` to inspect legitimate gateway announcements.
+  * Filtered Gratuitous ARP messages using `(arp.isgratuitous == True) && (arp.src.hw_mac == 02:aa:bb:cc:00:01)`.
+  * Isolated conflicting claims to the gateway IP using `(arp.src.proto_ipv4 == 192.168.10.1)`.
+  * Pinpointed rogue ARP replies with `(arp.src.proto_ipv4 == 192.168.10.1) && (arp.src.hw_mac == 02:fe:fe:fe:55:55)`.
+* **Findings:** 
+  * MAC address `02:fe:fe:fe:55:55` (`192.168.10.55`) continuously transmitted spoofed ARP replies claiming ownership of gateway IP `192.168.10.1`.
+  * Wireshark flagged duplicate IP address detection for `192.168.10.1`, confirming active ARP poisoning against victim `192.168.10.10`.
+
+![ARP Protocol Capture]<img width="892" height="588" alt="1 1" src="https://github.com/user-attachments/assets/3a4a9076-37ea-4cfa-9b5c-33be02003946" />
+![ARP Source Filter Overview]<img width="887" height="583" alt="1 2" src="https://github.com/user-attachments/assets/934ef51f-7169-424d-8a3f-315462f4aa80" />
+![ARP Target Address Mapping]<img width="891" height="582" alt="1 3" src="https://github.com/user-attachments/assets/1e9e0e87-c90e-4d29-9051-ca68088951be" />
+![Gratuitous ARP Filter Analysis]<img width="890" height="588" alt="1 4" src="https://github.com/user-attachments/assets/3f1f923a-b82e-46f3-b1fc-a5e8b9cfcfec" />
+![Gateway IP Conflict Filter]<img width="891" height="591" alt="1 5" src="https://github.com/user-attachments/assets/ed17c327-c167-44f7-849c-c21776c1bafe" />
+![Rogue ARP Spoofing Confirmation]<img width="886" height="585" alt="1 6" src="https://github.com/user-attachments/assets/f50f8df5-ba8d-4f3a-a1c7-64209677d220" />
+
+---
+
+### 2. Rogue DNS Server & DNS Poisoning
+* **Objective:** Verify if intercepted DNS traffic was forged to redirect users to a malicious endpoint.
+* **Filter Sequence & Steps:**
+  * Filtered legitimate DNS resolutions for the internal domain using `dns.flags.response == 1 && dns.qry.name == "corp-login.acme-corp.local"`.
+  * Excluded responses from legitimate DNS server `8.8.8.8` using `dns.flags.response == 1 && ip.src != 8.8.8.8 && dns.qry.name == "corp-login.acme-corp.local"`.
+* **Findings:** 
+  * Attacker node `192.168.10.55` spoofed DNS responses for target query `corp-login.acme-corp.local`, redirecting client requests to the rogue IP address instead of upstream DNS resolvers.
+
+![Legitimate DNS Response Filter]<img width="908" height="584" alt="2 1" src="https://github.com/user-attachments/assets/73cb15c5-f1b8-415c-ac9d-34eb76dfe29a" />
+![Spoofed DNS Response Filter]<img width="905" height="583" alt="2 2" src="https://github.com/user-attachments/assets/993d74b8-3f1d-4686-b56a-786f6c2bc81c" />
+
+---
+
+### 3. HTTP Interception & Credential Harvesting
+* **Objective:** Extract data submitted over the compromised HTTP session.
+* **Filter Sequence & Steps:**
+  * Filtered HTTP traffic between victim and attacker with `http && ip.src == 192.168.10.10 && ip.dst == 192.168.10.55`.
+  * Reconstructed the TCP payload stream using `tcp.stream eq 94`.
+* **Findings:** 
+  * Victim `192.168.10.10` issued `GET /login` followed by a `POST /login` request to `corp-login.acme-corp.local`.
+  * Plaintext user credentials were captured in the POST body payload.
+* **Captured Credentials:** `username=alice` | `password=Secret123!`
+
+![HTTP Host Interception Filter]<img width="905" height="577" alt="3 1" src="https://github.com/user-attachments/assets/d2a5f390-ae98-48d1-86db-7f576a775686" />
+![HTTP Stream Credential Harvesting]<img width="905" height="591" alt="3 2" src="https://github.com/user-attachments/assets/f91b4220-4923-4994-ae75-e7148a7ce87c" />
+
+---
+
+## 📊 Key Threat Indicators (IoCs)
+
+| Category | Indicator Value | Role / Description |
+| :--- | :--- | :--- |
+| **Attacker MAC** | `02:fe:fe:fe:55:55` | Source of ARP & DNS spoofing responses |
+| **Attacker IP** | `192.168.10.55` | Host running rogue DNS & web harvesting server |
+| **Victim IP** | `192.168.10.10` | Targeted client machine |
+| **Gateway IP / MAC** | `192.168.10.1` / `02:aa:bb:cc:00:01` | Legitimate local network gateway |
+| **Target Hostname** | `corp-login.acme-corp.local` | Spoofed internal authentication service |
+| **Exfiltrated Account** | `alice` : `Secret123!` | Intercepted login credentials |
+
+---
+
+## 🛡️ Recommended Mitigations
+1. **Dynamic ARP Inspection (DAI):** Implement DAI on switch ports to correlate ARP requests/responses against binding databases and prevent ARP poisoning.
+2. **DNSSEC & Authorized DNS:** Enforce DNSSEC and configure firewall rules to block unauthorized LAN hosts from responding on UDP port 53.
+3. **Strict HTTPS Enforce (HSTS):** Enforce HTTPS across all corporate portals to ensure transport layer encryption prevents plaintext credential harvesting even during MitM scenarios.
+
+---
+
+##  Room Completion
+![TryHackMe Room Completed]<img width="1365" height="645" alt="4" src="https://github.com/user-attachments/assets/0bac0684-e79e-4580-8aed-c2805c998b22" />
